@@ -1,0 +1,1145 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>DesignLite — Canvas Editor</title>
+<style>
+  /* ── Reset & base ── */
+  *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+  :root {
+    --bg: #1e1e1e;
+    --surface: #2c2c2c;
+    --surface2: #353535;
+    --border: #444;
+    --accent: #0d99ff;
+    --accent-dim: rgba(13,153,255,0.15);
+    --text: #e0e0e0;
+    --text-muted: #888;
+    --sidebar-w: 220px;
+    --toolbar-h: 44px;
+    --handle: 8px;
+  }
+  body {
+    font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+    font-size: 13px;
+    background: var(--bg);
+    color: var(--text);
+    height: 100vh;
+    overflow: hidden;
+    display: flex;
+    flex-direction: column;
+    user-select: none;
+  }
+
+  /* ── Top Toolbar ── */
+  #toolbar {
+    height: var(--toolbar-h);
+    background: var(--surface);
+    border-bottom: 1px solid var(--border);
+    display: flex;
+    align-items: center;
+    padding: 0 12px;
+    gap: 8px;
+    flex-shrink: 0;
+    z-index: 100;
+  }
+  .app-name {
+    font-size: 14px;
+    font-weight: 600;
+    color: var(--accent);
+    margin-right: 8px;
+    letter-spacing: -0.3px;
+  }
+  .toolbar-sep { width: 1px; height: 20px; background: var(--border); margin: 0 4px; }
+  .toolbar-btn {
+    height: 28px;
+    padding: 0 10px;
+    border-radius: 5px;
+    border: 1px solid var(--border);
+    background: transparent;
+    color: var(--text);
+    font-size: 12px;
+    cursor: pointer;
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    transition: background 0.15s;
+  }
+  .toolbar-btn:hover { background: var(--surface2); }
+  .toolbar-btn.active { background: var(--accent-dim); border-color: var(--accent); color: var(--accent); }
+  .toolbar-btn svg { width: 14px; height: 14px; flex-shrink: 0; }
+  #zoom-display {
+    margin-left: auto;
+    font-size: 12px;
+    color: var(--text-muted);
+    min-width: 50px;
+    text-align: right;
+  }
+  #undo-redo-group { display: flex; gap: 4px; }
+
+  /* ── Main Layout ── */
+  #workspace {
+    display: flex;
+    flex: 1;
+    overflow: hidden;
+  }
+
+  /* ── Left Sidebar ── */
+  #left-sidebar {
+    width: var(--sidebar-w);
+    background: var(--surface);
+    border-right: 1px solid var(--border);
+    display: flex;
+    flex-direction: column;
+    flex-shrink: 0;
+    overflow: hidden;
+  }
+  .sidebar-section-title {
+    padding: 10px 12px 6px;
+    font-size: 10px;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.8px;
+    color: var(--text-muted);
+  }
+  .tool-grid {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 6px;
+    padding: 0 10px 10px;
+  }
+  .tool-btn {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 5px;
+    padding: 10px 6px;
+    border-radius: 6px;
+    border: 1px solid var(--border);
+    background: var(--surface2);
+    color: var(--text-muted);
+    font-size: 11px;
+    cursor: pointer;
+    transition: all 0.15s;
+  }
+  .tool-btn:hover { border-color: var(--accent); color: var(--text); }
+  .tool-btn.active { background: var(--accent-dim); border-color: var(--accent); color: var(--accent); }
+  .tool-btn svg { width: 18px; height: 18px; }
+
+  /* Layers panel */
+  #layers-list {
+    flex: 1;
+    overflow-y: auto;
+    padding: 0 8px 8px;
+  }
+  #layers-list::-webkit-scrollbar { width: 4px; }
+  #layers-list::-webkit-scrollbar-thumb { background: var(--border); border-radius: 2px; }
+  .layer-item {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    padding: 5px 6px;
+    border-radius: 5px;
+    cursor: pointer;
+    border: 1px solid transparent;
+    transition: background 0.1s;
+    font-size: 12px;
+    color: var(--text-muted);
+  }
+  .layer-item:hover { background: var(--surface2); color: var(--text); }
+  .layer-item.selected { background: var(--accent-dim); border-color: rgba(13,153,255,0.3); color: var(--accent); }
+  .layer-item svg { width: 13px; height: 13px; flex-shrink: 0; }
+  .layer-name { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+  /* ── Canvas Container ── */
+  #canvas-container {
+    flex: 1;
+    overflow: hidden;
+    position: relative;
+    cursor: default;
+    background: #171717;
+  }
+  #canvas-container.panning { cursor: grab; }
+  #canvas-container.panning-active { cursor: grabbing; }
+
+  /* Grid background via CSS */
+  #canvas-bg {
+    position: absolute;
+    inset: 0;
+    background-image:
+      linear-gradient(rgba(255,255,255,0.03) 1px, transparent 1px),
+      linear-gradient(90deg, rgba(255,255,255,0.03) 1px, transparent 1px);
+    background-size: 20px 20px;
+    pointer-events: none;
+  }
+
+  /* The infinite canvas viewport */
+  #canvas-viewport {
+    position: absolute;
+    top: 0; left: 0;
+    transform-origin: 0 0;
+  }
+
+  /* ── Elements ── */
+  .design-element {
+    position: absolute;
+    cursor: move;
+    transform-origin: center center;
+  }
+  .design-element .el-inner {
+    width: 100%;
+    height: 100%;
+    overflow: hidden;
+  }
+  .design-element.type-text .el-inner {
+    display: flex;
+    align-items: center;
+    cursor: text;
+    white-space: pre-wrap;
+    word-break: break-word;
+    padding: 4px;
+  }
+  .design-element.selected .el-inner {
+    outline: 2px solid var(--accent);
+    outline-offset: 0px;
+  }
+
+  /* Resize handles */
+  .resize-handle {
+    position: absolute;
+    width: var(--handle);
+    height: var(--handle);
+    background: #fff;
+    border: 1.5px solid var(--accent);
+    border-radius: 2px;
+    z-index: 10;
+  }
+  .resize-handle.tl { top: calc(var(--handle)/-2); left: calc(var(--handle)/-2); cursor: nwse-resize; }
+  .resize-handle.tr { top: calc(var(--handle)/-2); right: calc(var(--handle)/-2); cursor: nesw-resize; }
+  .resize-handle.bl { bottom: calc(var(--handle)/-2); left: calc(var(--handle)/-2); cursor: nesw-resize; }
+  .resize-handle.br { bottom: calc(var(--handle)/-2); right: calc(var(--handle)/-2); cursor: nwse-resize; }
+  .resize-handle.tm { top: calc(var(--handle)/-2); left: calc(50% - var(--handle)/2); cursor: ns-resize; }
+  .resize-handle.bm { bottom: calc(var(--handle)/-2); left: calc(50% - var(--handle)/2); cursor: ns-resize; }
+  .resize-handle.ml { left: calc(var(--handle)/-2); top: calc(50% - var(--handle)/2); cursor: ew-resize; }
+  .resize-handle.mr { right: calc(var(--handle)/-2); top: calc(50% - var(--handle)/2); cursor: ew-resize; }
+
+  /* ── Right Sidebar (Properties) ── */
+  #right-sidebar {
+    width: var(--sidebar-w);
+    background: var(--surface);
+    border-left: 1px solid var(--border);
+    display: flex;
+    flex-direction: column;
+    flex-shrink: 0;
+    overflow-y: auto;
+  }
+  #right-sidebar::-webkit-scrollbar { width: 4px; }
+  #right-sidebar::-webkit-scrollbar-thumb { background: var(--border); border-radius: 2px; }
+  #props-empty {
+    padding: 20px 14px;
+    color: var(--text-muted);
+    font-size: 12px;
+    text-align: center;
+    line-height: 1.7;
+  }
+  #props-panel { padding: 0 10px 16px; }
+  .prop-group { margin-bottom: 16px; }
+  .prop-group-title {
+    font-size: 10px;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.8px;
+    color: var(--text-muted);
+    padding: 10px 2px 6px;
+    border-bottom: 1px solid var(--border);
+    margin-bottom: 8px;
+  }
+  .prop-row {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    margin-bottom: 6px;
+  }
+  .prop-label {
+    width: 50px;
+    color: var(--text-muted);
+    font-size: 11px;
+    flex-shrink: 0;
+  }
+  .prop-input {
+    flex: 1;
+    height: 26px;
+    background: var(--surface2);
+    border: 1px solid var(--border);
+    border-radius: 4px;
+    color: var(--text);
+    font-size: 12px;
+    padding: 0 7px;
+    outline: none;
+    transition: border-color 0.15s;
+  }
+  .prop-input:focus { border-color: var(--accent); }
+  .prop-input[type="color"] {
+    padding: 2px 4px;
+    cursor: pointer;
+    height: 26px;
+  }
+  textarea.prop-input {
+    height: 60px;
+    padding: 5px 7px;
+    resize: vertical;
+    line-height: 1.4;
+  }
+  .prop-row-2col { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin-bottom: 6px; }
+  .prop-mini {
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+  }
+  .prop-mini-label { font-size: 10px; color: var(--text-muted); }
+  .delete-btn {
+    width: 100%;
+    padding: 7px;
+    margin-top: 8px;
+    background: rgba(255,80,80,0.1);
+    border: 1px solid rgba(255,80,80,0.3);
+    border-radius: 5px;
+    color: #ff6060;
+    cursor: pointer;
+    font-size: 12px;
+    transition: background 0.15s;
+  }
+  .delete-btn:hover { background: rgba(255,80,80,0.2); }
+
+  /* ── Selection box (multi) ── */
+  #selection-box {
+    position: absolute;
+    border: 1px dashed var(--accent);
+    background: rgba(13,153,255,0.07);
+    pointer-events: none;
+    display: none;
+  }
+
+  /* ── Snap indicator ── */
+  .snap-line {
+    position: absolute;
+    background: #ff6b35;
+    pointer-events: none;
+    z-index: 999;
+    opacity: 0.7;
+  }
+  .snap-line.h { height: 1px; left: 0; right: 0; }
+  .snap-line.v { width: 1px; top: 0; bottom: 0; }
+</style>
+</head>
+<body>
+
+<!-- ══════════════════════════════════
+     TOP TOOLBAR
+══════════════════════════════════ -->
+<div id="toolbar">
+  <span class="app-name">DesignLite</span>
+  <div class="toolbar-sep"></div>
+
+  <div id="undo-redo-group">
+    <button class="toolbar-btn" id="btn-undo" title="Undo (Ctrl+Z)">
+      <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5">
+        <path d="M3 7H10a3 3 0 0 1 0 6H8" stroke-linecap="round"/>
+        <path d="M5.5 4.5L3 7l2.5 2.5" stroke-linecap="round" stroke-linejoin="round"/>
+      </svg>
+      Undo
+    </button>
+    <button class="toolbar-btn" id="btn-redo" title="Redo (Ctrl+Shift+Z)">
+      <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5">
+        <path d="M13 7H6a3 3 0 0 0 0 6H8" stroke-linecap="round"/>
+        <path d="M10.5 4.5L13 7l-2.5 2.5" stroke-linecap="round" stroke-linejoin="round"/>
+      </svg>
+      Redo
+    </button>
+  </div>
+
+  <div class="toolbar-sep"></div>
+
+  <button class="toolbar-btn" id="btn-save" title="Save JSON">
+    <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5">
+      <path d="M2 4a2 2 0 0 1 2-2h7l3 3v7a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V4z" stroke-linecap="round"/>
+      <path d="M5 14V9h6v5M5 2v4h5V2" stroke-linecap="round" stroke-linejoin="round"/>
+    </svg>
+    Save
+  </button>
+
+  <button class="toolbar-btn" id="btn-load" title="Load JSON">
+    <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5">
+      <path d="M2 9v3a2 2 0 0 0 2 2h8a2 2 0 0 0 2-2V9" stroke-linecap="round"/>
+      <path d="M8 2v8M5 7l3 3 3-3" stroke-linecap="round" stroke-linejoin="round"/>
+    </svg>
+    Load
+  </button>
+  <input type="file" id="file-input" accept=".json" style="display:none">
+
+  <div class="toolbar-sep"></div>
+
+  <button class="toolbar-btn" id="btn-zoom-in" title="Zoom In">
+    <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5">
+      <circle cx="7" cy="7" r="5"/>
+      <path d="M7 5v4M5 7h4M12 12l2 2" stroke-linecap="round"/>
+    </svg>
+  </button>
+  <button class="toolbar-btn" id="btn-zoom-out" title="Zoom Out">
+    <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5">
+      <circle cx="7" cy="7" r="5"/>
+      <path d="M5 7h4M12 12l2 2" stroke-linecap="round"/>
+    </svg>
+  </button>
+  <button class="toolbar-btn" id="btn-zoom-reset" title="Reset Zoom">100%</button>
+
+  <span id="zoom-display">100%</span>
+</div>
+
+<!-- ══════════════════════════════════
+     WORKSPACE
+══════════════════════════════════ -->
+<div id="workspace">
+
+  <!-- Left Sidebar -->
+  <div id="left-sidebar">
+    <div class="sidebar-section-title">Tools</div>
+    <div class="tool-grid">
+      <button class="tool-btn active" data-tool="select" title="Select (V)">
+        <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5">
+          <path d="M4 2l12 8-6.5 1.5L7 18 4 2z" stroke-linejoin="round"/>
+        </svg>
+        Select
+      </button>
+      <button class="tool-btn" data-tool="rect" title="Rectangle (R)">
+        <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5">
+          <rect x="3" y="3" width="14" height="14" rx="1"/>
+        </svg>
+        Rect
+      </button>
+      <button class="tool-btn" data-tool="text" title="Text (T)">
+        <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5">
+          <path d="M4 5h12M10 5v10M7 15h6" stroke-linecap="round" stroke-linejoin="round"/>
+        </svg>
+        Text
+      </button>
+      <button class="tool-btn" data-tool="pan" title="Pan (Space)">
+        <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5">
+          <path d="M10 2v2M10 16v2M2 10h2M16 10h2M4.9 4.9l1.4 1.4M13.7 13.7l1.4 1.4M4.9 15.1l1.4-1.4M13.7 6.3l1.4-1.4" stroke-linecap="round"/>
+          <circle cx="10" cy="10" r="3"/>
+        </svg>
+        Pan
+      </button>
+    </div>
+
+    <div class="toolbar-sep" style="width:auto; height:1px; margin:0 10px 6px;"></div>
+    <div class="sidebar-section-title">Layers</div>
+    <div id="layers-list"></div>
+  </div>
+
+  <!-- Canvas -->
+  <div id="canvas-container">
+    <div id="canvas-bg"></div>
+    <div id="canvas-viewport">
+      <div id="selection-box"></div>
+    </div>
+  </div>
+
+  <!-- Right Sidebar -->
+  <div id="right-sidebar">
+    <div id="props-empty">
+      Select an element to edit its properties
+    </div>
+    <div id="props-panel" style="display:none"></div>
+  </div>
+
+</div>
+
+<script>
+/* ════════════════════════════════════════════════════════════
+   STATE
+════════════════════════════════════════════════════════════ */
+let elements = [];          // Source of truth
+let selectedIds = new Set();// Currently selected element IDs
+let activeTool = 'select';  // Current tool
+let zoom = 1;               // Canvas zoom level
+let panX = 60, panY = 60;   // Canvas pan offset
+let snapToGrid = true;      // Snap toggle
+const GRID = 10;            // Snap grid size
+let idCounter = 1;
+const undoStack = [];
+const redoStack = [];
+const MAX_UNDO = 50;
+
+/* ════════════════════════════════════════════════════════════
+   DOM REFS
+════════════════════════════════════════════════════════════ */
+const container   = document.getElementById('canvas-container');
+const viewport    = document.getElementById('canvas-viewport');
+const selBox      = document.getElementById('selection-box');
+const propsPanel  = document.getElementById('props-panel');
+const propsEmpty  = document.getElementById('props-empty');
+const layersList  = document.getElementById('layers-list');
+const zoomDisplay = document.getElementById('zoom-display');
+
+/* ════════════════════════════════════════════════════════════
+   UNDO / REDO
+════════════════════════════════════════════════════════════ */
+function snapshot() {
+  // Deep clone current elements into undoStack
+  undoStack.push(JSON.stringify(elements));
+  if (undoStack.length > MAX_UNDO) undoStack.shift();
+  redoStack.length = 0; // Clear redo on new action
+}
+
+function undo() {
+  if (!undoStack.length) return;
+  redoStack.push(JSON.stringify(elements));
+  elements = JSON.parse(undoStack.pop());
+  selectedIds.clear();
+  renderAll();
+}
+
+function redo() {
+  if (!redoStack.length) return;
+  undoStack.push(JSON.stringify(elements));
+  elements = JSON.parse(redoStack.pop());
+  selectedIds.clear();
+  renderAll();
+}
+
+/* ════════════════════════════════════════════════════════════
+   ELEMENT FACTORY
+════════════════════════════════════════════════════════════ */
+function createRect(x, y) {
+  return {
+    id: `el_${idCounter++}`,
+    type: 'rectangle',
+    x, y,
+    width: 160,
+    height: 100,
+    fill: '#4f8ef7',
+    borderColor: 'transparent',
+    borderWidth: 0,
+    rotation: 0,
+    opacity: 1,
+  };
+}
+
+function createElement_text(x, y) {
+  return {
+    id: `el_${idCounter++}`,
+    type: 'text',
+    x, y,
+    width: 160,
+    height: 40,
+    fill: 'transparent',
+    color: '#e0e0e0',
+    fontSize: 18,
+    fontWeight: 'normal',
+    content: 'Text',
+    rotation: 0,
+    opacity: 1,
+  };
+}
+
+/* ════════════════════════════════════════════════════════════
+   RENDER ENGINE
+════════════════════════════════════════════════════════════ */
+function applyViewport() {
+  viewport.style.transform = `translate(${panX}px, ${panY}px) scale(${zoom})`;
+}
+
+function renderAll() {
+  // Remove existing element nodes (keep selection-box)
+  viewport.querySelectorAll('.design-element').forEach(n => n.remove());
+
+  elements.forEach(el => renderElement(el));
+  renderLayers();
+  applyViewport();
+  updateZoomDisplay();
+  renderProps();
+}
+
+function renderElement(el) {
+  const div = document.createElement('div');
+  div.className = `design-element type-${el.type}`;
+  div.dataset.id = el.id;
+
+  div.style.left   = el.x + 'px';
+  div.style.top    = el.y + 'px';
+  div.style.width  = el.width + 'px';
+  div.style.height = el.height + 'px';
+  div.style.opacity = el.opacity ?? 1;
+  if (el.rotation) {
+    div.style.transform = `rotate(${el.rotation}deg)`;
+  }
+
+  const inner = document.createElement('div');
+  inner.className = 'el-inner';
+
+  if (el.type === 'rectangle') {
+    inner.style.background = el.fill;
+    inner.style.border = `${el.borderWidth || 0}px solid ${el.borderColor || 'transparent'}`;
+  } else if (el.type === 'text') {
+    inner.style.background = el.fill === 'transparent' ? 'transparent' : el.fill;
+    inner.style.color    = el.color || '#e0e0e0';
+    inner.style.fontSize = (el.fontSize || 16) + 'px';
+    inner.style.fontWeight = el.fontWeight || 'normal';
+    inner.textContent    = el.content || '';
+  }
+
+  div.appendChild(inner);
+
+  // Resize handles (only when selected)
+  if (selectedIds.has(el.id)) {
+    div.classList.add('selected');
+    ['tl','tm','tr','ml','mr','bl','bm','br'].forEach(pos => {
+      const h = document.createElement('div');
+      h.className = `resize-handle ${pos}`;
+      h.dataset.handle = pos;
+      div.appendChild(h);
+    });
+  }
+
+  viewport.appendChild(div);
+}
+
+function renderLayers() {
+  layersList.innerHTML = '';
+  // Reverse so top-most layers appear first
+  [...elements].reverse().forEach(el => {
+    const item = document.createElement('div');
+    item.className = 'layer-item' + (selectedIds.has(el.id) ? ' selected' : '');
+    item.dataset.id = el.id;
+
+    const iconSvg = el.type === 'rectangle'
+      ? `<svg viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.4"><rect x="1" y="1" width="12" height="12" rx="1"/></svg>`
+      : `<svg viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.4"><path d="M2 3h10M7 3v8M5 11h4" stroke-linecap="round"/></svg>`;
+
+    item.innerHTML = `${iconSvg}<span class="layer-name">${el.type === 'text' ? (el.content || 'Text') : 'Rectangle'} <span style="opacity:.4;font-size:10px">${el.id}</span></span>`;
+    item.addEventListener('click', (e) => {
+      if (!e.shiftKey) selectedIds.clear();
+      selectedIds.add(el.id);
+      renderAll();
+    });
+    layersList.appendChild(item);
+  });
+}
+
+/* ════════════════════════════════════════════════════════════
+   PROPERTIES PANEL
+════════════════════════════════════════════════════════════ */
+function renderProps() {
+  if (selectedIds.size === 0) {
+    propsEmpty.style.display = '';
+    propsPanel.style.display = 'none';
+    return;
+  }
+  propsEmpty.style.display = 'none';
+  propsPanel.style.display = '';
+
+  const id  = [...selectedIds][0]; // Primary selection
+  const el  = elements.find(e => e.id === id);
+  if (!el) return;
+
+  propsPanel.innerHTML = `
+    <div class="prop-group">
+      <div class="prop-group-title">Transform</div>
+      <div class="prop-row-2col">
+        <div class="prop-mini"><span class="prop-mini-label">X</span>
+          <input class="prop-input" type="number" data-prop="x" value="${Math.round(el.x)}">
+        </div>
+        <div class="prop-mini"><span class="prop-mini-label">Y</span>
+          <input class="prop-input" type="number" data-prop="y" value="${Math.round(el.y)}">
+        </div>
+      </div>
+      <div class="prop-row-2col">
+        <div class="prop-mini"><span class="prop-mini-label">W</span>
+          <input class="prop-input" type="number" data-prop="width" value="${Math.round(el.width)}">
+        </div>
+        <div class="prop-mini"><span class="prop-mini-label">H</span>
+          <input class="prop-input" type="number" data-prop="height" value="${Math.round(el.height)}">
+        </div>
+      </div>
+      <div class="prop-row">
+        <span class="prop-label">Rotate</span>
+        <input class="prop-input" type="number" data-prop="rotation" value="${el.rotation || 0}" min="0" max="360">
+      </div>
+      <div class="prop-row">
+        <span class="prop-label">Opacity</span>
+        <input class="prop-input" type="number" data-prop="opacity" value="${el.opacity ?? 1}" min="0" max="1" step="0.05">
+      </div>
+    </div>
+
+    <div class="prop-group">
+      <div class="prop-group-title">Fill</div>
+      <div class="prop-row">
+        <span class="prop-label">Color</span>
+        <input class="prop-input" type="color" data-prop="fill" value="${el.fill === 'transparent' ? '#000000' : el.fill}">
+      </div>
+    </div>
+
+    ${el.type === 'rectangle' ? `
+    <div class="prop-group">
+      <div class="prop-group-title">Border</div>
+      <div class="prop-row">
+        <span class="prop-label">Color</span>
+        <input class="prop-input" type="color" data-prop="borderColor" value="${el.borderColor || '#000000'}">
+      </div>
+      <div class="prop-row">
+        <span class="prop-label">Width</span>
+        <input class="prop-input" type="number" data-prop="borderWidth" value="${el.borderWidth || 0}" min="0">
+      </div>
+    </div>` : ''}
+
+    ${el.type === 'text' ? `
+    <div class="prop-group">
+      <div class="prop-group-title">Text</div>
+      <div class="prop-row">
+        <span class="prop-label">Content</span>
+        <textarea class="prop-input" data-prop="content">${el.content || ''}</textarea>
+      </div>
+      <div class="prop-row">
+        <span class="prop-label">Font size</span>
+        <input class="prop-input" type="number" data-prop="fontSize" value="${el.fontSize || 16}" min="6" max="200">
+      </div>
+      <div class="prop-row">
+        <span class="prop-label">Color</span>
+        <input class="prop-input" type="color" data-prop="color" value="${el.color || '#ffffff'}">
+      </div>
+      <div class="prop-row">
+        <span class="prop-label">Weight</span>
+        <select class="prop-input" data-prop="fontWeight">
+          <option value="normal" ${el.fontWeight==='normal'?'selected':''}>Normal</option>
+          <option value="bold" ${el.fontWeight==='bold'?'selected':''}>Bold</option>
+        </select>
+      </div>
+    </div>` : ''}
+
+    <button class="delete-btn" id="btn-delete-el">Delete Element</button>
+  `;
+
+  // Wire up prop inputs
+  propsPanel.querySelectorAll('[data-prop]').forEach(input => {
+    const ev = input.tagName === 'SELECT' || input.type === 'color' ? 'change' : 'input';
+    input.addEventListener(ev, () => {
+      const prop = input.dataset.prop;
+      let val = input.type === 'number' ? parseFloat(input.value) : input.value;
+      snapshot();
+      selectedIds.forEach(sid => {
+        const target = elements.find(e => e.id === sid);
+        if (target) target[prop] = val;
+      });
+      renderAll();
+    });
+  });
+
+  document.getElementById('btn-delete-el')?.addEventListener('click', deleteSelected);
+}
+
+/* ════════════════════════════════════════════════════════════
+   SELECTION HELPERS
+════════════════════════════════════════════════════════════ */
+function selectElement(id, additive = false) {
+  if (!additive) selectedIds.clear();
+  if (id) selectedIds.add(id);
+  renderAll();
+}
+
+function deleteSelected() {
+  if (!selectedIds.size) return;
+  snapshot();
+  elements = elements.filter(e => !selectedIds.has(e.id));
+  selectedIds.clear();
+  renderAll();
+}
+
+/* ════════════════════════════════════════════════════════════
+   ZOOM & PAN
+════════════════════════════════════════════════════════════ */
+function setZoom(newZoom, cx, cy) {
+  newZoom = Math.min(4, Math.max(0.1, newZoom));
+  // Zoom towards pointer position
+  const rect = container.getBoundingClientRect();
+  const mx = (cx ?? rect.width / 2) - rect.left;
+  const my = (cy ?? rect.height / 2) - rect.top;
+  panX = mx - (mx - panX) * (newZoom / zoom);
+  panY = my - (my - panY) * (newZoom / zoom);
+  zoom = newZoom;
+  applyViewport();
+  updateZoomDisplay();
+}
+
+function updateZoomDisplay() {
+  zoomDisplay.textContent = Math.round(zoom * 100) + '%';
+  document.getElementById('btn-zoom-reset').textContent = Math.round(zoom * 100) + '%';
+}
+
+/* Convert screen coords → canvas coords */
+function toCanvas(sx, sy) {
+  const rect = container.getBoundingClientRect();
+  return {
+    x: (sx - rect.left - panX) / zoom,
+    y: (sy - rect.top  - panY) / zoom,
+  };
+}
+
+/* ════════════════════════════════════════════════════════════
+   SNAP TO GRID
+════════════════════════════════════════════════════════════ */
+function snap(v) {
+  return snapToGrid ? Math.round(v / GRID) * GRID : v;
+}
+
+/* ════════════════════════════════════════════════════════════
+   DRAG / RESIZE / PAN  —  pointer events
+════════════════════════════════════════════════════════════ */
+let dragState = null; // { type, ... }
+
+container.addEventListener('pointerdown', onPointerDown);
+window.addEventListener('pointermove', onPointerMove);
+window.addEventListener('pointerup',   onPointerUp);
+
+function onPointerDown(e) {
+  if (e.button !== 0) return;
+
+  const pt = toCanvas(e.clientX, e.clientY);
+
+  // ── Pan tool or spacebar
+  if (activeTool === 'pan' || e.spaceKey) {
+    dragState = { type: 'pan', startX: e.clientX, startY: e.clientY, startPanX: panX, startPanY: panY };
+    container.classList.add('panning-active');
+    return;
+  }
+
+  // ── Resize handle?
+  const handle = e.target.closest('.resize-handle');
+  if (handle) {
+    const elDiv = handle.closest('.design-element');
+    const el    = elements.find(e => e.id === elDiv.dataset.id);
+    snapshot();
+    dragState = {
+      type: 'resize',
+      el,
+      handle: handle.dataset.handle,
+      startX: e.clientX, startY: e.clientY,
+      origX: el.x, origY: el.y,
+      origW: el.width, origH: el.height,
+    };
+    e.stopPropagation();
+    return;
+  }
+
+  // ── Click on element?
+  const elDiv = e.target.closest('.design-element');
+  if (elDiv) {
+    const id = elDiv.dataset.id;
+    selectElement(id, e.shiftKey);
+    const el = elements.find(e => e.id === id);
+    snapshot();
+    dragState = {
+      type: 'drag',
+      ids: [...selectedIds],
+      startX: e.clientX, startY: e.clientY,
+      origPositions: elements
+        .filter(e => selectedIds.has(e.id))
+        .map(e => ({ id: e.id, x: e.x, y: e.y })),
+    };
+    e.stopPropagation();
+    return;
+  }
+
+  // ── Add element tools
+  if (activeTool === 'rect') {
+    snapshot();
+    const el = createRect(snap(pt.x), snap(pt.y));
+    elements.push(el);
+    selectElement(el.id);
+    setTool('select');
+    return;
+  }
+
+  if (activeTool === 'text') {
+    snapshot();
+    const el = createElement_text(snap(pt.x), snap(pt.y));
+    elements.push(el);
+    selectElement(el.id);
+    setTool('select');
+    return;
+  }
+
+  // ── Marquee selection (empty canvas click)
+  selectedIds.clear();
+  dragState = {
+    type: 'marquee',
+    startX: e.clientX, startY: e.clientY,
+    canvasStartX: pt.x, canvasStartY: pt.y,
+  };
+  renderAll();
+}
+
+function onPointerMove(e) {
+  if (!dragState) return;
+
+  if (dragState.type === 'pan') {
+    panX = dragState.startPanX + (e.clientX - dragState.startX);
+    panY = dragState.startPanY + (e.clientY - dragState.startY);
+    applyViewport();
+    return;
+  }
+
+  if (dragState.type === 'drag') {
+    const dx = (e.clientX - dragState.startX) / zoom;
+    const dy = (e.clientY - dragState.startY) / zoom;
+    dragState.origPositions.forEach(orig => {
+      const el = elements.find(e => e.id === orig.id);
+      if (el) {
+        el.x = snap(orig.x + dx);
+        el.y = snap(orig.y + dy);
+      }
+    });
+    renderAll();
+    return;
+  }
+
+  if (dragState.type === 'resize') {
+    const dx = (e.clientX - dragState.startX) / zoom;
+    const dy = (e.clientY - dragState.startY) / zoom;
+    const el = dragState.el;
+    const h  = dragState.handle;
+    let nx = dragState.origX, ny = dragState.origY;
+    let nw = dragState.origW, nh = dragState.origH;
+
+    if (h.includes('r'))  nw = Math.max(10, snap(dragState.origW + dx));
+    if (h.includes('b'))  nh = Math.max(10, snap(dragState.origH + dy));
+    if (h.includes('l')) { nw = Math.max(10, snap(dragState.origW - dx)); nx = snap(dragState.origX + dragState.origW - nw); }
+    if (h.includes('t')) { nh = Math.max(10, snap(dragState.origH - dy)); ny = snap(dragState.origY + dragState.origH - nh); }
+
+    el.x = nx; el.y = ny; el.width = nw; el.height = nh;
+    renderAll();
+    return;
+  }
+
+  if (dragState.type === 'marquee') {
+    const rect  = container.getBoundingClientRect();
+    const sx    = Math.min(dragState.startX, e.clientX) - rect.left;
+    const sy    = Math.min(dragState.startY, e.clientY) - rect.top;
+    const sw    = Math.abs(e.clientX - dragState.startX);
+    const sh    = Math.abs(e.clientY - dragState.startY);
+
+    selBox.style.display  = 'block';
+    selBox.style.left     = (sx - panX) / zoom + 'px';
+    selBox.style.top      = (sy - panY) / zoom + 'px';
+    selBox.style.width    = sw / zoom + 'px';
+    selBox.style.height   = sh / zoom + 'px';
+
+    // Compute which elements overlap the marquee
+    const cx1 = dragState.canvasStartX, cy1 = dragState.canvasStartY;
+    const cx2 = toCanvas(e.clientX, e.clientY).x, cy2 = toCanvas(e.clientX, e.clientY).y;
+    const mx1 = Math.min(cx1, cx2), mx2 = Math.max(cx1, cx2);
+    const my1 = Math.min(cy1, cy2), my2 = Math.max(cy1, cy2);
+
+    selectedIds.clear();
+    elements.forEach(el => {
+      if (el.x < mx2 && el.x + el.width > mx1 && el.y < my2 && el.y + el.height > my1) {
+        selectedIds.add(el.id);
+      }
+    });
+    renderLayers();
+    viewport.querySelectorAll('.design-element').forEach(div => {
+      div.classList.toggle('selected', selectedIds.has(div.dataset.id));
+    });
+    return;
+  }
+}
+
+function onPointerUp(e) {
+  if (!dragState) return;
+  if (dragState.type === 'marquee') {
+    selBox.style.display = 'none';
+    renderAll();
+  }
+  container.classList.remove('panning-active');
+  dragState = null;
+}
+
+/* ════════════════════════════════════════════════════════════
+   ZOOM — mouse wheel
+════════════════════════════════════════════════════════════ */
+container.addEventListener('wheel', e => {
+  e.preventDefault();
+  const factor = e.deltaY < 0 ? 1.1 : 0.909;
+  setZoom(zoom * factor, e.clientX, e.clientY);
+}, { passive: false });
+
+/* ════════════════════════════════════════════════════════════
+   KEYBOARD SHORTCUTS
+════════════════════════════════════════════════════════════ */
+let spaceDown = false;
+
+window.addEventListener('keydown', e => {
+  const tag = document.activeElement.tagName;
+  const inInput = tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT';
+
+  // Spacebar pan
+  if (e.code === 'Space' && !inInput) {
+    e.preventDefault();
+    if (!spaceDown) { spaceDown = true; setTool('pan'); }
+    return;
+  }
+
+  if (!inInput) {
+    if (e.key === 'Delete' || e.key === 'Backspace') { deleteSelected(); return; }
+    if (e.key === 'v' || e.key === 'V') setTool('select');
+    if (e.key === 'r' || e.key === 'R') setTool('rect');
+    if (e.key === 't' || e.key === 'T') setTool('text');
+    if (e.key === 'Escape')  { selectedIds.clear(); renderAll(); }
+  }
+
+  if ((e.ctrlKey || e.metaKey) && e.key === 'z' && !e.shiftKey) { e.preventDefault(); undo(); }
+  if ((e.ctrlKey || e.metaKey) && (e.key === 'y' || (e.key === 'z' && e.shiftKey))) { e.preventDefault(); redo(); }
+  if ((e.ctrlKey || e.metaKey) && e.key === 'd' && !inInput) { e.preventDefault(); duplicateSelected(); }
+});
+
+window.addEventListener('keyup', e => {
+  if (e.code === 'Space') {
+    spaceDown = false;
+    setTool('select');
+  }
+});
+
+/* ════════════════════════════════════════════════════════════
+   TOOL SWITCHING
+════════════════════════════════════════════════════════════ */
+function setTool(name) {
+  activeTool = name;
+  document.querySelectorAll('.tool-btn').forEach(b => b.classList.toggle('active', b.dataset.tool === name));
+  container.classList.toggle('panning', name === 'pan');
+}
+
+document.querySelectorAll('.tool-btn').forEach(btn => {
+  btn.addEventListener('click', () => setTool(btn.dataset.tool));
+});
+
+/* ════════════════════════════════════════════════════════════
+   DUPLICATE (Ctrl+D)
+════════════════════════════════════════════════════════════ */
+function duplicateSelected() {
+  if (!selectedIds.size) return;
+  snapshot();
+  const newIds = new Set();
+  selectedIds.forEach(id => {
+    const el = elements.find(e => e.id === id);
+    if (el) {
+      const copy = JSON.parse(JSON.stringify(el));
+      copy.id = `el_${idCounter++}`;
+      copy.x += 20; copy.y += 20;
+      elements.push(copy);
+      newIds.add(copy.id);
+    }
+  });
+  selectedIds.clear();
+  newIds.forEach(id => selectedIds.add(id));
+  renderAll();
+}
+
+/* ════════════════════════════════════════════════════════════
+   TOOLBAR ACTIONS
+════════════════════════════════════════════════════════════ */
+document.getElementById('btn-undo').addEventListener('click', undo);
+document.getElementById('btn-redo').addEventListener('click', redo);
+
+document.getElementById('btn-zoom-in').addEventListener('click', () => setZoom(zoom * 1.2));
+document.getElementById('btn-zoom-out').addEventListener('click', () => setZoom(zoom / 1.2));
+document.getElementById('btn-zoom-reset').addEventListener('click', () => { zoom = 1; panX = 60; panY = 60; applyViewport(); updateZoomDisplay(); });
+
+/* Save JSON */
+document.getElementById('btn-save').addEventListener('click', () => {
+  const blob = new Blob([JSON.stringify({ elements, idCounter }, null, 2)], { type: 'application/json' });
+  const a    = document.createElement('a');
+  a.href     = URL.createObjectURL(blob);
+  a.download = 'design.json';
+  a.click();
+});
+
+/* Load JSON */
+document.getElementById('btn-load').addEventListener('click', () => {
+  document.getElementById('file-input').click();
+});
+
+document.getElementById('file-input').addEventListener('change', e => {
+  const file = e.target.files[0];
+  if (!file) return;
+  const reader = new FileReader();
+  reader.onload = ev => {
+    try {
+      const data = JSON.parse(ev.target.result);
+      snapshot();
+      elements   = data.elements || [];
+      idCounter  = data.idCounter || (elements.length + 1);
+      selectedIds.clear();
+      renderAll();
+    } catch(err) {
+      alert('Invalid JSON file');
+    }
+  };
+  reader.readAsText(file);
+  e.target.value = '';
+});
+
+/* ════════════════════════════════════════════════════════════
+   DOUBLE CLICK — inline text edit
+════════════════════════════════════════════════════════════ */
+container.addEventListener('dblclick', e => {
+  const elDiv = e.target.closest('.design-element.type-text');
+  if (!elDiv) return;
+  const el   = elements.find(el => el.id === elDiv.dataset.id);
+  if (!el)   return;
+
+  const inner = elDiv.querySelector('.el-inner');
+  inner.contentEditable = 'true';
+  inner.focus();
+
+  // Put cursor at click position
+  const range = document.createRange();
+  range.selectNodeContents(inner);
+  range.collapse(false);
+  window.getSelection().removeAllRanges();
+  window.getSelection().addRange(range);
+
+  function finishEdit() {
+    snapshot();
+    el.content = inner.textContent;
+    inner.contentEditable = 'false';
+    inner.removeEventListener('blur', finishEdit);
+    inner.removeEventListener('keydown', onKey);
+    renderAll();
+  }
+  function onKey(e) { if (e.key === 'Escape') finishEdit(); }
+  inner.addEventListener('blur', finishEdit);
+  inner.addEventListener('keydown', onKey);
+});
+
+/* ════════════════════════════════════════════════════════════
+   INITIAL DEMO CONTENT
+════════════════════════════════════════════════════════════ */
+function loadDemo() {
+  elements = [
+    { id:'el_1', type:'rectangle', x:60,  y:60,  width:280, height:160, fill:'#4f8ef7', borderColor:'transparent', borderWidth:0, rotation:0, opacity:1 },
+    { id:'el_2', type:'rectangle', x:380, y:60,  width:160, height:160, fill:'#f7824f', borderColor:'transparent', borderWidth:0, rotation:0, opacity:1 },
+    { id:'el_3', type:'text',      x:60,  y:260, width:300, height:50,  fill:'transparent', color:'#e0e0e0', fontSize:22, fontWeight:'bold',   content:'Hello, DesignLite!', rotation:0, opacity:1 },
+    { id:'el_4', type:'text',      x:60,  y:320, width:380, height:36,  fill:'transparent', color:'#888888', fontSize:14, fontWeight:'normal', content:'Double-click text to edit. Drag, resize, style.', rotation:0, opacity:1 },
+  ];
+  idCounter = 5;
+}
+
+loadDemo();
+renderAll();
+
+console.log('DesignLite ready. Shortcuts: V=select, R=rect, T=text, Space=pan, Del=delete, Ctrl+Z/Y=undo/redo, Ctrl+D=duplicate');
+</script>
+</body>
+</html>
